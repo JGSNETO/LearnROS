@@ -1,325 +1,130 @@
 # ROS 2 Actions
 
+> **Distribution:** Humble · **Language:** Python · **Library:** `rclpy`
+
+## Contents
+
+1. [Introduction](#1-introduction)
+2. [How actions work](#2-how-actions-work)
+3. [Actions vs. topics vs. services](#3-actions-vs-topics-vs-services)
+4. [Action interfaces](#4-action-interfaces)
+5. [Exercise: Fibonacci server and client](#5-exercise-fibonacci-server-and-client)
+6. [The `rclpy.action` API](#6-the-rclpyaction-api)
+7. [`ServerGoalHandle` reference](#7-servergoalhandle-reference)
+8. [Summary and next steps](#8-summary-and-next-steps)
+
+---
+
 ## 1. Introduction
 
-ROS 2 Actions are used to handle **long-running tasks** that require continuous feedback while they are being executed.
+Actions handle **long-running tasks** that may need progress updates or cancellation. An action client can:
 
-Unlike services, which are designed for short request-response interactions, actions allow a client to:
+- send a goal to an action server,
+- receive feedback while the task runs,
+- receive a final result, and
+- request cancellation.
 
-- Send a goal to an action server.
-- Receive feedback while the task is running.
-- Receive a final result when the task is completed.
-- Request cancellation of an ongoing task.
-
-Actions are particularly useful in robotics because many robot operations take time to complete.
-
-**Examples:**
-- Moving a robot to a destination.
-- Navigating through a map.
-- Rotating a robot to a specific angle.
-- Picking up an object with a robotic arm.
-- Executing a predefined movement.
+Typical robotics uses include navigating to a destination, rotating to a given angle, picking up an object with an arm and executing a predefined movement.
 
 ---
 
-## 2. How Actions Work
+## 2. How actions work
 
-ROS 2 Actions use a client-server architecture.
-
-There are two main components:
-
-- **Action Client:** Sends a goal and monitors the execution.
-- **Action Server:** Receives goals, executes tasks, publishes feedback, and returns results.
-
-The communication follows this sequence:
-
-1. The client sends a goal to the action server.
-2. The server decides whether to accept or reject the goal.
-3. If accepted, the server starts executing the task.
-4. During execution, the server can send feedback to the client.
-5. When execution finishes, the server returns a result.
-6. The client can also request cancellation while the task is running.
-
-### Action communication flow
+- **Action client:** sends a goal and monitors its execution.
+- **Action server:** accepts or rejects goals, executes them, publishes feedback and returns results.
 
 ```text
-          ACTION CLIENT
-                |
-                | 1. Send Goal
-                v
-          ACTION SERVER
-                |
-                | 2. Accept / Reject
-                |
-                | 3. Execute Task
-                |
-                | 4. Publish Feedback
-                |-------------------->
-                |
-                | 5. Return Result
-                |-------------------->
-                |
-                | 6. Handle Cancellation
-                <--------------------
+ACTION CLIENT                         ACTION SERVER
+      |                                     |
+      |----------- Send goal -------------->|
+      |<---------- Accept / reject ---------|
+      |                                     |  execute task
+      |<---------- Feedback (repeated) -----|
+      |- - - - - - Cancel request - - - - ->|  (optional)
+      |<- - - - - - Cancel response - - - - |
+      |----------- Request result --------->|
+      |<---------- Result ------------------|
 ```
 
----
+The client libraries provide the result request through their API. Under the hood, an action is built from services (goal, cancel, result) and topics (feedback, status). You do not normally implement these yourself.
 
-## 3. Goal, Feedback and Result
+### Goal, feedback and result
 
-An action is built around three main elements.
-
-| Element | Description | Example |
+| Element | Purpose | Navigation example |
 |---|---|---|
-| Goal | Describes what the client wants the robot to do. | Navigate to position X=5, Y=3. |
-| Feedback | Provides updates during execution. | Current position or percentage completed. |
-| Result | Contains the final outcome of the task. | Navigation completed successfully. |
+| Goal | What the client wants done | Drive to X = 5.0, Y = 3.0 |
+| Feedback | Progress during execution | Current position, distance remaining |
+| Result | Final outcome data | Data returned when navigation ends |
 
-### Example: Robot Navigation
-
-Imagine sending a TurtleBot3 to a destination.
-
-**Goal:**
-- Target position: X = 5.0, Y = 3.0.
-
-**Feedback:**
-- Current position.
-- Distance remaining.
-- Navigation progress.
-
-**Result:**
-- Navigation succeeded.
-- Navigation failed.
-- Navigation was canceled.
-
-This is a good example of why actions are useful: navigation takes time, and the client may need updates while the robot is moving.
+A goal also ends with a **status** (succeeded, canceled or aborted), which is separate from the result message.
 
 ---
 
-## 4. Actions vs. Topics vs. Services
-
-ROS 2 provides different communication mechanisms depending on the requirements.
+## 3. Actions vs. topics vs. services
 
 | Feature | Topics | Services | Actions |
 |---|---|---|---|
-| Communication | Publish / Subscribe | Request / Response | Goal / Feedback / Result |
-| Duration | Continuous | Usually short | Usually long-running |
-| Feedback | Continuous messages | No built-in feedback | Built-in feedback |
-| Result | No built-in final result | Response | Final result |
-| Cancellation | Not built-in | Not built-in | Supported |
-| Typical use | Sensor data | Reset a counter | Robot navigation |
-
-### When should you use each?
-
-**Topics**
-- When data needs to be continuously published.
-- Example: LiDAR measurements, camera images, robot velocity.
-
-**Services**
-- When requesting a short operation and waiting for a response.
-- Example: Resetting a simulation or requesting a calculation.
-
-**Actions**
-- When requesting a task that takes time and requires feedback or cancellation.
-- Example: Moving a robot to a destination.
+| Pattern | Publish / subscribe | Request / response | Goal / feedback / result |
+| Duration | Continuous | Short | Long-running |
+| Feedback | Not applicable | None | Built in |
+| Final result | None | Response | Result |
+| Cancellation | Not built in | Not built in | Supported |
+| Typical use | LiDAR, camera, velocity | Reset a simulation, quick calculation | Robot navigation |
 
 ---
 
-## 5. Action Interfaces
+## 4. Action interfaces
 
-Actions use a dedicated interface definition.
+An action interface is the contract between client and server. It has three sections separated by `---`, in this order: **goal, result, feedback**. Both sides must use the same interface type.
 
-An action interface contains three sections:
-
-1. Goal
-2. Result
-3. Feedback
-
-The sections are separated by `---`.
-
-For example, ROS 2 provides the `Fibonacci` action interface through `example_interfaces`.
-
-Its structure is:
+This guide uses `example_interfaces/action/Fibonacci`:
 
 ```text
+# Goal
 int32 order
 ---
+# Result
 int32[] sequence
 ---
-int32[] partial_sequence
-```
-
-The fields represent:
-
-| Section | Field | Description |
-|---|---|---|
-| Goal | `order` | Number of Fibonacci elements requested. |
-| Result | `sequence` | Final Fibonacci sequence. |
-| Feedback | `partial_sequence` | Current sequence during execution. |
-
-This example is useful for learning because it demonstrates how an action can report progress while computing a result.
-
----
-
-## 6. Action Architecture in ROS 2
-
-An action is not simply a single message exchange.
-
-ROS 2 implements actions using several underlying communication mechanisms, including topics and services.
-
-The action abstraction manages these communications so that developers can work with a single action client and server interface.
-
-You do not normally need to implement these underlying communication mechanisms yourself.
-
----
-
-## 7. Summary
-
-ROS 2 Actions are designed for long-running operations where the client needs to monitor execution.
-
-Remember:
-
-- **Goal:** What do you want the robot to do?
-- **Feedback:** What is happening while the task runs?
-- **Result:** What happened when the task finished?
-- **Cancellation:** Can the client request that the task stops?
-
-Actions are especially important for mobile robotics, manipulation, and autonomous navigation.
-
----
-
-## 8. Next Steps
-
-The next lessons will cover:
-
-- [ ] Inspecting action interfaces.
-- [ ] Understanding action servers.
-- [ ] Implementing a Python action server.
-- [ ] Implementing a Python action client.
-- [ ] Receiving feedback and results.
-- [ ] Canceling an ongoing goal.
-- [ ] Using ROS 2 action command-line tools.
-- [ ] Integrating actions with TurtleBot3.
-
-
----
-
-## 9. Action Interfaces
-
-Before implementing an action server or client, it is important to understand how an action interface is structured.
-
-An action interface defines the information exchanged between the client and server.
-
-It has three sections:
-
-1. **Goal:** The request sent by the client.
-2. **Result:** The final response returned by the server.
-3. **Feedback:** Progress information sent while the action is executing.
-
-### 9.1 Inspecting an Action Interface
-
-ROS 2 provides the `Fibonacci` action through the `example_interfaces` package.
-
-Its interface contains:
-
-```text
-int32 order
----
+# Feedback
 int32[] sequence
----
-int32[] partial_sequence
 ```
 
-Let's understand each field.
+> **Watch out:** `action_tutorials_interfaces/action/Fibonacci`, used in some tutorials, names the feedback field `partial_sequence`. In `example_interfaces` it is `sequence`.
 
-| Section | Field | Data type | Purpose |
-|---|---|---|---|
-| Goal | `order` | `int32` | Number of Fibonacci elements requested. |
-| Result | `sequence` | `int32[]` | Complete Fibonacci sequence returned at the end. |
-| Feedback | `partial_sequence` | `int32[]` | Current sequence during execution. |
-
-### 9.2 Understanding the Goal
-
-The client sends the `order` field to the action server.
-
-For example, if the client sends:
-
-```text
-order = 5
-```
-
-The server is asked to calculate a Fibonacci sequence containing five elements.
-
-### 9.3 Understanding Feedback
-
-While calculating the sequence, the server can send feedback to the client.
-
-For example, the server may send:
-
-```text
-[0]
-[0, 1]
-[0, 1, 1]
-[0, 1, 1, 2]
-```
-
-These are intermediate updates. They allow the client to monitor the execution before the task is completed.
-
-### 9.4 Understanding the Result
-
-When the calculation finishes, the server returns the final sequence.
-
-For an order of five, the result is:
-
-```text
-[0, 1, 1, 2, 3]
-```
-
-The result is sent once the action has finished successfully.
-
-### 9.5 Important Concepts
-
-- An action interface is defined using three sections separated by `---`.
-- The Goal describes the requested operation.
-- Feedback provides intermediate updates.
-- The Result contains the final output.
-- The client and server must use the same action interface type.
-
-### 9.6 Key Takeaway
-
-Think of an action interface as a contract between the action client and server.
-
-It defines what the client must send, what progress information the server can provide, and what final information the server must return.
-
----
-
-## 10. Building an Action Server and Client
-
-In this exercise, we will create an Action Server and an Action Client using Python and the `Fibonacci` action interface.
-
-Both nodes will be implemented in the same ROS 2 package but will run as separate executables.
-
-### 10.1 Create the Package
-
-Create an `ament_python` package named `fibonacci_action` with the following dependencies:
-
-- `rclpy`: ROS 2 Python client library.
-- `example_interfaces`: Provides the Fibonacci action interface.
-
-Run the following command from your workspace's `src` directory:
+Inspect it yourself:
 
 ```bash
-ros2 pkg create --build-type ament_python fibonacci_action --dependencies rclpy example_interfaces
+ros2 interface show example_interfaces/action/Fibonacci
 ```
 
-### 10.2 Package Structure
+In this exercise, `order` is the number of elements requested. For `order = 5`:
 
-The package will contain two Python modules:
+```text
+Feedback: [0, 1, 1]
+Feedback: [0, 1, 1, 2]
+Feedback: [0, 1, 1, 2, 3]
+Result:   [0, 1, 1, 2, 3]
+```
 
-- `fibonacci_action_server.py`
-- `fibonacci_action_client.py`
+The meaning of `order` is set by the server code, not the interface. The official ROS 2 example server returns `order + 1` elements.
 
-The project structure should look like this:
+---
+
+## 5. Exercise: Fibonacci server and client
+
+The server and client are separate nodes, built as two executables in one package.
+
+### 5.1 Create the package
+
+From your workspace's `src` directory:
+
+```bash
+ros2 pkg create --build-type ament_python fibonacci_action \
+  --dependencies rclpy example_interfaces
+```
+
+### 5.2 Package structure
 
 ```text
 fibonacci_action/
@@ -334,168 +139,224 @@ fibonacci_action/
     └── fibonacci_action_client.py
 ```
 
-### 10.3 Implement the Action Server
+The Python implementations are maintained separately from this README.
 
-The Action Server is responsible for executing the requested operation.
+### 5.3 Server responsibilities (`fibonacci_action_server.py`)
 
-For our Fibonacci example, it will:
+1. Create an action server named `fibonacci`.
+2. Accept or reject each goal.
+3. Calculate the sequence, publishing feedback along the way.
+4. Accept and handle cancellation requests.
+5. Set the final status and return the result.
 
-1. Receive a goal containing the requested sequence length.
-2. Accept or reject the goal.
-3. Calculate the Fibonacci sequence.
-4. Publish feedback during execution.
-5. Return the final sequence.
-6. Handle cancellation requests.
+### 5.4 Client responsibilities (`fibonacci_action_client.py`)
 
-Create the file:
+1. Create an action client for `fibonacci`.
+2. Wait for the server.
+3. Send a goal with the requested `order`.
+4. Check whether the goal was accepted.
+5. Receive feedback, then request and display the result.
 
-`fibonacci_action/fibonacci_action_server.py`
+### 5.5 Register the executables
 
-The Python implementation is maintained separately from this README.
+In `setup.py`:
 
-### 10.4 Implement the Action Client
+```python
+entry_points={
+    'console_scripts': [
+        'fibonacci_server = fibonacci_action.fibonacci_action_server:main',
+        'fibonacci_client = fibonacci_action.fibonacci_action_client:main',
+    ],
+},
+```
 
-The Action Client is responsible for communicating with the Action Server.
+### 5.6 Build
 
-It will:
-
-1. Connect to the `/fibonacci` action.
-2. Wait until the server is available.
-3. Send a goal specifying the requested sequence length.
-4. Receive feedback while the server executes the task.
-5. Receive and display the final result.
-
-Create the file:
-
-`fibonacci_action/fibonacci_action_client.py`
-
-The Python implementation is maintained separately from this README.
-
-### 10.5 Register the Executables
-
-ROS 2 Python packages use `setup.py` to register executable entry points.
-
-Both nodes must be registered under `console_scripts`.
-
-Create two executable names:
-
-- `fibonacci_server`
-- `fibonacci_client`
-
-Each executable must point to the `main()` function of its respective Python module.
-
-This allows us to run both nodes using `ros2 run`.
-
-### 10.6 Build the Package
-
-From the workspace root, build the package:
+From the workspace root:
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --packages-select fibonacci_action
 ```
 
-Source the workspace:
+### 5.7 Run
+
+Terminal 1:
 
 ```bash
 source install/setup.bash
-```
-
-After building, ROS 2 should be able to discover the package and its executables.
-
-### 10.7 Run the Action Server
-
-Open the first terminal and source the workspace:
-
-```bash
-source install/setup.bash
-```
-
-Start the server:
-
-```bash
 ros2 run fibonacci_action fibonacci_server
 ```
 
-Keep this terminal running.
-
-### 10.8 Run the Action Client
-
-Open a second terminal and source the same workspace:
+Terminal 2:
 
 ```bash
 source install/setup.bash
-```
-
-Start the client:
-
-```bash
 ros2 run fibonacci_action fibonacci_client
 ```
 
-The client should connect to the server, send its goal, receive feedback and display the final result.
+### 5.8 Verify from the command line
 
-### 10.9 Verify the Action
-
-ROS 2 provides command-line tools to inspect available actions.
-
-List available actions:
+While the server is running:
 
 ```bash
 ros2 action list
-```
-
-List actions with their interface types:
-
-```bash
 ros2 action list -t
+ros2 action info /fibonacci -t
+ros2 action send_goal /fibonacci example_interfaces/action/Fibonacci "{order: 5}" --feedback
 ```
 
-Inspect the action server:
+The expected type is `example_interfaces/action/Fibonacci`.
 
-```bash
-ros2 action info /fibonacci
+---
+
+## 6. The `rclpy.action` API
+
+| Component | Purpose |
+|---|---|
+| `ActionServer` | Creates and manages an action server |
+| `ActionClient` | Sends goals and receives feedback and results |
+| `ServerGoalHandle` | Represents one accepted goal on the server |
+| `GoalResponse` | `ACCEPT` or `REJECT` an incoming goal |
+| `CancelResponse` | `ACCEPT` or `REJECT` a cancellation request |
+
+### Enabling cancellation
+
+**By default, `ActionServer` accepts every goal and rejects every cancellation request.** To support cancellation:
+
+- Provide a `cancel_callback` that returns `CancelResponse.ACCEPT`.
+- Let the node process the request while a goal is running: use a `ReentrantCallbackGroup` with a `MultiThreadedExecutor`.
+
+```python
+# Inside the node's __init__
+self._action_server = ActionServer(
+    self,
+    Fibonacci,
+    'fibonacci',
+    execute_callback=self.execute_callback,
+    cancel_callback=lambda goal_handle: CancelResponse.ACCEPT,
+    callback_group=ReentrantCallbackGroup(),
+)
 ```
 
-The expected action type is:
-
-`example_interfaces/action/Fibonacci`
-
-### 10.10 Expected Communication Flow
-
-```text
-       ACTION CLIENT
-             |
-             | Send Goal (order)
-             v
-       ACTION SERVER
-             |
-             | Accept Goal
-             |
-             | Calculate Fibonacci
-             |
-             |---- Feedback -------->
-             |---- Feedback -------->
-             |---- Feedback -------->
-             |
-             |---- Final Result ---->
-             |
-       ACTION CLIENT
+```python
+# Inside main()
+rclpy.spin(node, executor=MultiThreadedExecutor())
 ```
 
-### 10.11 Key Takeaways
+---
 
-- An Action Server and Action Client are separate ROS 2 nodes.
-- Both use the same action interface.
-- A single Python package can contain multiple executables.
-- `setup.py` registers the executables.
-- The server executes the task, while the client requests and monitors it.
-- Both nodes can run independently in separate terminals.
+## 7. `ServerGoalHandle` reference
 
-### 10.12 Next Steps
+ROS 2 creates one `ServerGoalHandle` for each accepted goal and passes it to your execution callback. You never instantiate it yourself. In `execute_callback(self, goal_handle)`, `goal_handle` is the object and `goal_handle.request` is the goal message.
 
-- [ ] Implement and test the Python Action Server.
-- [ ] Implement and test the Python Action Client.
-- [ ] Test goal submission.
-- [ ] Observe feedback and final results.
+### 7.1 Properties (no parentheses)
+
+| Property | Returns |
+|---|---|
+| `request` | The goal message, e.g. `goal_handle.request.order` |
+| `goal_id` | The goal's UUID |
+| `is_active` | `True` until the goal reaches a final state |
+| `is_cancel_requested` | `True` while the status is `STATUS_CANCELING` |
+| `status` | A `GoalStatus` value |
+
+Status values, from `action_msgs.msg.GoalStatus`:
+
+| Constant | Value |
+|---|---:|
+| `STATUS_UNKNOWN` | 0 |
+| `STATUS_ACCEPTED` | 1 |
+| `STATUS_EXECUTING` | 2 |
+| `STATUS_CANCELING` | 3 |
+| `STATUS_SUCCEEDED` | 4 |
+| `STATUS_CANCELED` | 5 |
+| `STATUS_ABORTED` | 6 |
+
+### 7.2 Methods
+
+| Method | Purpose |
+|---|---|
+| `publish_feedback(msg)` | Sends an action `Feedback` message |
+| `succeed()` | Marks the goal succeeded |
+| `abort()` | Marks the goal aborted after a failure |
+| `canceled()` | Marks the goal canceled. Use only after a cancel request is accepted |
+| `execute()` | Schedules the execution callback. The default accepted-goal handler calls it for you |
+| `destroy()` | Releases the underlying handle. Normally managed by the server |
+
+Call `succeed()`, `abort()` or `canceled()` before returning from the execution callback, and always return a `Result` object. If no final state is set, the goal is aborted.
+
+`==` and `!=` compare goal handles by `goal_id`.
+
+### 7.3 Example execution callback
+
+```python
+import time
+from example_interfaces.action import Fibonacci
+
+
+def execute_callback(self, goal_handle):
+    order = goal_handle.request.order
+    sequence = [0, 1][:max(order, 0)]
+
+    while len(sequence) < order:
+        if goal_handle.is_cancel_requested:
+            goal_handle.canceled()
+            return Fibonacci.Result(sequence=sequence)
+
+        sequence.append(sequence[-1] + sequence[-2])
+        goal_handle.publish_feedback(Fibonacci.Feedback(sequence=sequence))
+        time.sleep(1)  # Slows execution so you can observe it
+
+    goal_handle.succeed()
+    return Fibonacci.Result(sequence=sequence)
+```
+
+`sequence` is an `int32[]`, so large values of `order` will overflow it. Reject them in a `goal_callback`.
+
+### 7.4 Private attributes
+
+Names starting with an underscore (`_goal_handle`, `_action_server`, `_goal_info`, `_goal_request`) are implementation details and may change between versions. Use the public API, such as `goal_handle.request`.
+
+### 7.5 Inspect the source yourself
+
+```python
+import inspect
+from rclpy.action.server import ServerGoalHandle
+
+print(inspect.getfile(ServerGoalHandle))    # source file location
+print(inspect.getsource(ServerGoalHandle))  # whole class
+print(inspect.getsource(ServerGoalHandle.publish_feedback))
+print(dir(ServerGoalHandle))                # available attributes
+help(ServerGoalHandle)                      # documentation
+```
+
+- [Action server implementation (Humble)](https://github.com/ros2/rclpy/blob/humble/rclpy/rclpy/action/server.py)
+- [ROS 2 Humble documentation](https://docs.ros.org/en/humble/)
+
+The source of your installed version is the authoritative reference for its behavior.
+
+---
+
+## 8. Summary and next steps
+
+- **Goal:** what should be done?
+- **Feedback:** what is happening now?
+- **Result:** what came out of it?
+- **Status:** did it succeed, abort or get canceled?
+
+### Checklist
+
+- [ ] Inspect the action interface.
+- [ ] Implement the Python action server.
+- [ ] Implement the Python action client.
+- [ ] Test goal submission, feedback and results.
 - [ ] Test goal cancellation.
-- [ ] Explore ROS 2 CLI action commands.
+- [ ] Explore the `ros2 action` commands.
+- [ ] Integrate actions with TurtleBot3.
+
+### Going deeper
+
+- How does `ActionServer` receive a goal request?
+- How does it invoke `goal_callback`?
+- How does it create a `ServerGoalHandle`?
+- How does it invoke `execute_callback`?
