@@ -4,6 +4,16 @@ ROS 2 Services enable **request-response communication** between nodes. A client
 
 Unlike Topics, which are designed for continuous data exchange, Services are suitable for discrete operations that need a response.
 
+## First Step: Launch the TurtleBot3
+
+```bash
+source /opt/ros/humble/setup.bash
+
+export TURTLEBOT3_MODEL=burger
+
+ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py
+```
+
 ## 1. Service Communication
 
 A service interaction involves three main elements:

@@ -938,6 +938,28 @@ A commonly used command for keyboard control is:
 ros2 run turtlebot3_teleop teleop_keyboard
 ```
 
+### Run TurtleBot3 in Gazebo
+
+Open two terminals. In both, source ROS 2 and select the robot model. This example uses the Burger model and assumes the TurtleBot3 Gazebo and teleoperation packages are installed.
+
+In terminal 1, start the Gazebo world:
+
+```bash
+source /opt/ros/humble/setup.bash
+export TURTLEBOT3_MODEL=burger
+ros2 launch turtlebot3_gazebo turtlebot3_world.launch.py
+```
+
+In terminal 2, start keyboard teleoperation:
+
+```bash
+source /opt/ros/humble/setup.bash
+export TURTLEBOT3_MODEL=burger
+ros2 run turtlebot3_teleop teleop_keyboard
+```
+
+Keep the teleoperation terminal focused and use the key instructions printed there to drive the robot. Stop the teleoperation node or simulation with `Ctrl+C`.
+
 This will be explored in:
 
 ```text
